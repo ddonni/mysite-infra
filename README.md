@@ -197,6 +197,7 @@ flowchart LR
 | [k8s/kind.yaml](k8s/kind.yaml) | 노드 하나짜리 클러스터 `mysite-lab`. NodePort 30080을 PC의 `127.0.0.1:8080`으로 연다 |
 | [k8s/postgres.yaml](k8s/postgres.yaml) | PostgreSQL 18 StatefulSet 하나 + 1Gi PVC, readiness는 `pg_isready` |
 | [k8s/backend.yaml](k8s/backend.yaml) | 백엔드 Deployment `replicas: 2`, 롤링 업데이트(`maxUnavailable: 0`), probe 세 개, NodePort Service |
+| [k8s/monitoring-values.yaml](k8s/monitoring-values.yaml) | Prometheus·Grafana(Helm 차트 kube-prometheus-stack 94.1.0)에 넘기는 설정 |
 
 ### 실행 방법 (Git Bash, 저장소들의 상위 폴더에서)
 
@@ -211,6 +212,18 @@ kubectl -n mysite get pods -w
 curl localhost:8080/health/db
 kind delete cluster --name mysite-lab   # 다 쓰면
 ```
+
+관측(Prometheus·Grafana):
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install monitoring prometheus-community/kube-prometheus-stack --version 94.1.0   -n monitoring --create-namespace -f mysite-infra/k8s/monitoring-values.yaml
+kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80   # http://localhost:3000, 아이디 admin
+```
+
+- kind에서는 컨트롤러 매니저·스케줄러·etcd·kube-proxy가 노드 안 `127.0.0.1`에서만 지표를 내줘서 수집을 끈다. 켜 두면 설치하자마자 "수집 실패" 알림이 울려서 진짜 알림이 묻힌다.
+- 차트 버전을 고정한다(`--version`). 없으면 다시 설치할 때 다른 버전이 깔릴 수 있다.
 
 - 비밀번호는 매니페스트에 없다. 실행할 때 무작위로 만들어 Secret에 넣는다. Secret은 base64로 **인코딩**될 뿐 암호화가 아니라서, 실제 운영이라면 RBAC로 읽을 사람을 줄이고 etcd 암호화(KMS)나 External Secrets 같은 외부 저장소를 쓴다.
 
@@ -233,10 +246,40 @@ DB가 죽었다고 앱을 재시작해 봐야 DB는 살아나지 않는다(#11).
 - **검증**: 같은 조건(빈 DB, 파드 2개)으로 다시 띄워 두 파드 모두 `RESTARTS 0`, 두 번째 파드 로그에는 `Running upgrade`가 없는 것을 확인했다. 테스트 140개 통과.
 - (대안) 마이그레이션을 앱 기동에서 떼어 배포 전 Job(ArgoCD PreSync 훅 등)으로 한 번만 돌리는 방법도 있다. 지금은 EC2 운영과 같은 코드로 두 환경이 다 돌게 하려고 잠금을 골랐다.
 
+### 실험 1: DB를 멈추면? (2026-11-27, EC2 #11과 비교)
+
+`kubectl -n mysite scale statefulset postgres --replicas=0`으로 DB를 약 12분 멈췄다가 `--replicas=1`로 되살렸다. 실행 전에 예측을 적었다.
+
+| # | 예측 | 결과 |
+|---|---|---|
+| 1 | backend가 재시작된다 | **재시작 없음**(RESTARTS 그대로). 재시작은 liveness 실패로만 일어나는데, liveness(`/health`)는 DB를 보지 않는다 |
+| 2 | READY가 바뀐다, 약 15초 뒤 | 두 backend 모두 `0/1`. 설정상 5초 간격 × 2번 연속 실패 = 약 10초. Prometheus 수집 간격이 30초라 그래프로는 잴 수 없었다 |
+| 3 | `/health` 200, `/health/db` 500 | Service를 거치면 **둘 다 `Empty reply`**(연결 수준 실패). 파드에 직접 보내면 `/health` 200, `/health/db` 503 |
+| 4 | DB를 켜면 저절로 회복 | 저절로 회복(사람 개입 없음) |
+| 5 | Ready가 빠졌다 돌아옴, 재시작 +1 | Ready는 그대로 그려짐(16:56 → 0, 17:09 → 1), 최근 재시작 증가량은 내내 0 |
+
+**3번을 확인한 방법**
+- 가설: Ready가 아닌 파드에는 Service가 요청을 보내지 않는다.
+- `kubectl -n mysite get endpoints backend` → 비어 있음. Service가 보낼 파드가 없어서 요청이 kube-proxy에서 끊겼고, 앱까지 가지 않았다.
+- `kubectl -n mysite port-forward pod/<backend 파드> 8001:8000`으로 Service를 건너뛰니, 앱은 살아서 `/health` 200, `/health/db` 503을 줬다.
+
+| | EC2 (#11) | 쿠버네티스 |
+|---|---|---|
+| 앱 프로세스 | 살아 있음 | 살아 있음, 재시작 안 함 |
+| 사용자가 받는 응답 | 앱이 503 | 연결이 끊김(앱까지 안 감) |
+| 판단하는 곳 | 앱이 요청마다 | readiness 결과를 보고 Service가 |
+
+**배운 점** (내 말로)
+- liveness가 실패해야 파드가 재시작되는데, liveness는 DB를 보지 않아서 재시작되지 않았다.
+- 반대로 `/health`는 200이 올 줄 알았는데, 요청이 Service를 거쳐 Ready인 파드에게만 전달되기 때문에 예측이 틀렸다. 내 애플리케이션이라면 요청이 어떤 경로를 거쳐 도달하는지 머릿속에 확실히 꿰고 있어야겠다는 생각이 들면서 조금 부끄러웠다.
+
+**생각할 것**: DB처럼 모든 파드가 같이 쓰는 것을 readiness에 넣으면, DB가 죽는 순간 파드가 **전부** 트래픽에서 빠진다. 사용자는 앱의 503 대신 연결 끊김을 받는다. 이게 나은가?
+- DB가 없어도 동작하는 기능이 있다면 503을 내려주는 것보다 나은 방안이 있을 것 같다.
+- 나라면 readiness는 파드 자신만 보게(`/health`) 하겠다. DB가 잘못된 거지 파드가 잘못된 게 아니니까. 원인을 정확히 알 수 있게 DB를 확인하는 감시는 따로 만들어 분리해야 한다고 생각한다. 그러면 DB가 죽어도 검색(`/api/search/*`)처럼 DB가 필요 없는 기능은 살아 있고, DB가 필요한 요청은 앱이 503으로 알려 준다.
+
 ### 다음 실험
 
-- [ ] Prometheus + Grafana(kube-prometheus-stack): 대시보드와 알림 규칙 하나
-- [ ] DB 파드를 죽이면: 앱 파드는 재시작되지 않고 Ready만 빠지는지 (EC2 #11과 비교)
+- [ ] Prometheus 알림 규칙 하나: backend가 1분 넘게 Ready가 아니면 → 실험 1을 다시 해서 울리는지 확인 (대시보드는 11/27 완료)
 - [ ] 롤링 업데이트 중에 계속 요청을 보내면: 배포 중 502(#14)가 사라지는지
 - [ ] (여유가 되면) ArgoCD로 git에서 배포
 

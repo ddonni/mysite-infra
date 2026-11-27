@@ -1,0 +1,28 @@
+# kube-prometheus-stack(Helm 차트)에 넘기는 설정. 차트 기본값에서 바꿀 것만 적는다.
+#   helm install monitoring prometheus-community/kube-prometheus-stack --version 94.1.0 \
+#     -n monitoring --create-namespace -f k8s/monitoring-values.yaml
+
+# kind에서는 아래 네 부품이 노드 안 127.0.0.1에서만 지표를 내줘서 Prometheus가 닿지 못한다.
+# 켜 두면 수집 실패 → "TargetDown" 같은 알림이 처음부터 울려서, 진짜 알림이 묻힌다.
+# (EKS 같은 관리형에서도 이 부품들은 AWS가 운영해서 대개 끈다.)
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    # 기본값은 "이 차트가 만든 ServiceMonitor만 본다". 나중에 앱(/metrics)용
+    # ServiceMonitor를 따로 만들어도 수집하도록, 클러스터의 것을 전부 보게 한다.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 2d # 로컬 실습이라 이틀치만 보관
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
