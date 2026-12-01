@@ -174,6 +174,13 @@ curl.exe -s -o NUL -w "dns:%{time_namelookup} tcp:%{time_connect} tls:%{time_app
   - 이 PC에서는 Docker로 `terraform fmt -check`·`validate`를 돌린 뒤 push(`MSYS_NO_PATHCONV=1 docker run ... hashicorp/terraform:1.17.1`)
   - 남은 것: EC2 역할 `mysite-ec2-role`·OIDC 배포 역할, S3 두 개, (검토) 웹훅 → SSM Parameter Store, 루트 디스크 암호화(교체 필요), 재구축 시간 측정
   - 코드는 사용자 요청·일정(취업 지원 마감) 때문에 Claude가 다듬음
+- **비밀 값 → SSM Parameter Store (2026-12-01 시작, 진행 중)** — 사용자 선택: Secrets Manager 대신 Parameter Store(무료, SecureString, `aws/ssm` 키), 앱 코드 변경 없이 systemd `ExecStartPre`가 받아 `/run`에 씀. 실패하면 앱을 띄우지 않음(fail closed, 알림은 도쿄 Lambda·CI가 이미 잡음)
+  - 1단계 완료: `/mysite/backend/{DATABASE_URL,KAKAO_REST_KEY,TMDB_TOKEN,ROOM_TOKEN_SECRET}` SecureString 4개(사용자가 콘솔에서 입력). 남길 것(비밀 아님): CORS_ORIGINS, S3_BUCKET_NAME, AWS_REGION, GOOGLE_CLIENT_ID. `ADMIN_EMAILS`는 env에 아직 없음
+  - 2단계 완료: `mysite-ec2-role`에 인라인 정책 `ssm:GetParametersByPath` on `arn:...:parameter/mysite/backend`(**`/*` 없이 경로 자체** — 처음 `/*`로 썼다가 AccessDenied, 에러의 resource ARN을 보고 사용자가 직접 고침 → 트러블슈팅 후보). `kms:Decrypt` 불필요(AWS 관리형 키의 키 정책이 SSM 경유 허용). 글자 수 비교로 값 4개 일치 확인
+  - 3단계 완료: `/usr/local/bin/mysite-fetch-secrets`(venv Python + boto3 paginator, umask 077, 줄바꿈 있는 값이면 exit, 임시 파일 → `os.replace`, 이름만 출력). 사용자가 짜다 막혀서 Claude가 완성본을 줌 → 한 줄씩 설명할 수 있는지 확인 필요("os.replace를 with 밖으로 뺀 이유" 질문 미답). 실행 결과 `/run/mysite` root 700, 파일 root 600, 이름 4개
+  - **다음 = 4단계(집에서)**: `sudo SYSTEMD_EDITOR=vi systemctl edit mysite-backend` → `[Service]` `ExecStartPre=+/usr/local/bin/mysite-fetch-secrets` / `EnvironmentFile=-/run/mysite/backend-secrets.env` (`+` = root·샌드박스 없이, `-` = 재부팅 직후 파일 없을 때 ExecStartPre 전에 실패하지 않게) → restart → status·journal(`받은 비밀`)·`/health/db` 200
+  - 5단계: `/etc/mysite/backend.env`에서 비밀 4줄 삭제(먼저 백업 사본은 남기지 말 것 — 남기면 의미 없음, 값은 Parameter Store에 있음) → restart → 재부팅 시험 → 실패 시험(정책 잠깐 떼기 등) → TROUBLESHOOTING·README 기록. 그 뒤 웹훅(`/mysite/alert/*`, Lambda는 별도 권한)
+  - 이 작업 끝나면 사용자가 포트폴리오(https://ddonni.github.io)에 **대시보드**를 넣고 싶어 함
 - 다음 후보(그 밖): OOM 감지, 백업 타이머가 아예 안 도는 경우(dead man's switch)
 - **공개 레포에 AWS 계정 ID를 넣지 말 것** (콘솔 캡처에 ARN으로 보임)
 - 서버 파일 편집 명령은 **vi**로 안내(2026-10-27 사용자 요청)
