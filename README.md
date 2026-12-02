@@ -124,7 +124,7 @@ flowchart LR
 ### 앱 실행: systemd + 로그인할 수 없는 전용 계정 (1-6)
 
 - **코드와 venv는 root 소유, 앱은 `mysite` 계정(nologin)으로 실행**: 인터넷 입력을 직접 처리하는 계정이 가장 먼저 털린다. 그래서 그 계정은 코드를 고칠 수 없게 했다. 털려도 백도어를 심을 수 없다. 앱은 디스크에 쓸 일이 없다(사진은 S3, 로그는 journald).
-- **환경변수는 `/etc/mysite/backend.env`(root, 600)**: systemd가 root로 읽어서 넣어 준 뒤 `mysite` 계정으로 앱을 실행한다. 그래서 앱 계정 자신도 파일을 읽을 수 없다. AWS 키는 넣지 않는다.
+- **환경변수는 `/etc/mysite/backend.env`(root, 600)**: systemd가 root로 읽어서 넣어 준 뒤 `mysite` 계정으로 앱을 실행한다. 그래서 앱 계정 자신도 파일을 읽을 수 없다. AWS 키는 넣지 않는다. 비밀 값 4개는 2026-12-02부터 이 파일에 없다 → [아래](#비밀-값-ssm-parameter-store-2단계).
 - **systemd 하드닝**: `NoNewPrivileges`, `ProtectSystem=strict`(시스템 전체 읽기 전용), `ProtectHome`, `PrivateTmp`. 이 중 `ProtectHome`이 libpq의 SSL 기본 동작과 부딪쳐서, 새 DB 연결마다 SSL 시도가 실패하고 있었다. 1-11 장애 실험에서 발견해 `sslmode=disable`로 고쳤다(#11). 같은 서버 안의 연결이라 암호화할 대상이 없다.
 - **`Restart=always`**: `kill -9`를 해도 3초 안에 새 프로세스로 뜬다. 대신 계속 죽는 앱도 겉으로는 살아 있는 것처럼 보인다. 그래서 `restart counter`를 함께 본다(#8).
 - **Docker 대신 venv + systemd**: 1단계 목표가 리눅스 서비스 운영 자체를 익히는 것이라서, 프로세스·계정·권한·로그를 OS 수준에서 직접 다뤘다. 컨테이너는 3단계에서 다룬다. 먼저 PC의 kind 클러스터로 실습하고 있다([아래](#쿠버네티스-로컬-실습-k8s)).
@@ -187,6 +187,14 @@ flowchart LR
 - **사고 방지**: 바꾸면 교체(`-/+`)되는 값(AMI, 서브넷, 디스크 암호화 등)은 지금 값 그대로 적고, 운영 서버·EIP·VPC·서브넷·보안 그룹에 `prevent_destroy`를 걸었다. 공개 레포라 계정 ID는 코드에 적지 않는다(`data.aws_caller_identity`).
 - **코드로 옮기다 보인 것**: 루트 디스크가 암호화돼 있지 않음(바꾸려면 디스크 교체), CPU 크레딧 `unlimited`, Lambda 로그 보관이 무기한(→ 30일로 바꿈).
 - 방법과 실행 명령은 [terraform/README.md](terraform/README.md)에.
+
+### 비밀 값: SSM Parameter Store (2단계)
+
+- **디스크에 비밀을 두지 않는다**: DB 주소, 방 토큰 서명 키, 외부 API 키 2개를 `/mysite/backend/` 아래 SecureString으로 옮겼다. 서버 디스크(`/etc/mysite/backend.env`)에는 비밀이 아닌 설정 4개만 남았다. Secrets Manager 대신 Parameter Store를 고른 이유: 자동 교체가 필요 없고, 표준 파라미터는 무료다. 암호화는 AWS 관리형 키(`aws/ssm`)라 `kms:Decrypt` 권한도 따로 필요 없다.
+- **앱 코드는 그대로, systemd가 받아서 넘긴다**: drop-in의 `ExecStartPre=+/usr/local/bin/mysite-fetch-secrets`가 앱보다 먼저 root로 실행돼 값을 받고, 메모리 위 파일 시스템인 `/run/mysite/`(root 700, 파일 600)에 쓴다. `EnvironmentFile=-`로 그 파일을 앱에 넣는다. `/run`은 재부팅하면 비워지므로 시작할 때마다 새로 받는다.
+- **못 받으면 앱을 띄우지 않는다(fail closed)**: 예전 값이나 빈 값으로 뜨면 문제가 숨는다. 스크립트가 실패하면 systemd가 앱을 시작하지 않고, 바깥 감시가 알린다. 파일은 임시 파일에 쓴 뒤 `os.replace`로 한 번에 바꿔서, 반쯤 쓴 파일을 앱이 읽는 일이 없다. 스크립트는 값을 출력하지 않고 이름만 출력한다.
+- **권한은 경로 하나만**: EC2 역할에 `ssm:GetParametersByPath`를 `parameter/mysite/backend`에만 줬다. 이 API는 `/*`가 아니라 **경로 자체**에 권한을 검사한다(처음에 `/*`로 썼다가 AccessDenied).
+- **확인한 것 (2026-12-02)**: 값이 맞는지는 출력하지 않고 해시로 비교, 재부팅 후 파일 생성 → 스크립트 → 앱 순서, 권한을 잠깐 떼면 AccessDenied + 종료 코드 1 + 기존 파일 그대로. 이 작업 도중 시험하지 않은 drop-in 때문에 3시간 42분 장애가 났다 → [#16](TROUBLESHOOTING.md).
 
 ## 쿠버네티스 로컬 실습 (k8s/)
 
