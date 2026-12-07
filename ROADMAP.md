@@ -208,6 +208,16 @@
   - 도중에 장애: 시험하지 않고 저장해 둔 drop-in을 자동 업데이트의 재시작이 적용 → 3시간 42분 → 트러블슈팅 #16
 - [ ] 웹훅 URL도 Parameter Store(`/mysite/alert/`)로 → 서버 알림 스크립트와 Lambda가 읽게, Terraform `ignore_changes` 없애기 (IaC의 (검토) 항목과 같음)
 
+**보안 — 실제 접근 로그를 보고 막을 것을 정했다 (2026-12-07)**
+- [X] **공격 탐색 경로 차단** → `.php`, 숨김 파일(`/.well-known/` 제외), 인증 키 파일 이름을 Nginx에서 404. 과거 로그 13,471건으로 먼저 시험: 1,627건이 걸리고 2xx는 0건. 근거는 README
+  - 처음 적용할 때 되돌리기 명령까지 실행해서 규칙이 빠졌다. 상태 코드는 똑같이 404였고, 본문이 JSON이라서 알아챘다
+- [X] **Nginx 버전 숨기기 + 보안 헤더 3개** → 200과 404 응답 모두에서 확인
+- [X] **공격 요청이 2xx나 500을 받으면 알림** → `mysite-attack-check.timer`(10분) → `.service`(`DynamicUser=yes`, `SupplementaryGroups=adm`) → `/usr/local/bin/mysite-attack-check`. 디스크 알림과 같은 `OnFailure=` 경로
+  - 방금 끝난 10분 구간만 봐서 같은 요청으로 두 번 울리지 않는다
+  - 같은 기준을 과거 로그에 적용하면 알림 0건
+  - 시험: `/health?test=%3Cscript%3E`를 보내 200을 받게 함 → 디스코드 알림 도착 확인
+- [ ] (검토) FastAPI `/docs`, `/openapi.json`이 공개되어 있음 → 운영에서 끌지 정하기
+
 **기타**
 - [ ] (선택) Nginx `client_body_buffer_size` 64k: 그림 저장(약 20KB)이 디스크 임시 파일을 거치지 않게 함. 대신 연결마다 메모리를 더 쓴다 (#12)
 

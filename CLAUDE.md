@@ -182,6 +182,9 @@ curl.exe -s -o NUL -w "dns:%{time_namelookup} tcp:%{time_connect} tls:%{time_app
   - 5단계 완료(12/2 오후): env에서 비밀 4줄 삭제 → restart 200, 사이트에서 편집·검색 확인 → 재부팅 시험 16:51(파일 새로 생성 → 스크립트 → 앱 순서, 200) → 실패 시험(인라인 정책 Resource를 `backend-test`로 잠깐 변경: AccessDenied, 종료 코드 1, `/run` 파일 그대로; **IAM 변경 직후 몇 초는 예전 권한이 통했음**) → 정책 복원, 다시 받기 성공. `/root/backend.env.bak` 삭제 요청함
   - 남은 것: README·ROADMAP에 구조 기록(사용자와 정하기), 웹훅(`/mysite/alert/*`, Lambda는 별도 권한), `os.replace` 질문
   - 이 작업 끝나면 사용자가 포트폴리오(https://ddonni.github.io)에 **대시보드**를 넣고 싶어 함
+- **ALEPH XDR 방식 → 실제 접근 로그 (2026-12-07)**: 로그 분석 → Nginx 경로 차단 → 헤더 → 알림 순서. 근거는 README, 상태는 ROADMAP "보안". 위험 신호(200·500), `.php` 차단, 알림 피로 때문에 시도마다 알리지 않는 것은 사용자가 판단. 분석 명령·검사 코드는 Claude가 작성
+  - Nginx 규칙과 `monitor/attack_log_check.py`의 `PATH`, 서버의 `/usr/local/bin/mysite-attack-check`는 같이 바꿀 것
+  - 알림 도착 확인함. 남은 것: `/root/mysite.nginx.bak`·`bak2` 정리
 - 다음 후보(그 밖): OOM 감지, 백업 타이머가 아예 안 도는 경우(dead man's switch)
 - **공개 레포에 AWS 계정 ID를 넣지 말 것** (콘솔 캡처에 ARN으로 보임)
 - 서버 파일 편집 명령은 **vi**로 안내(2026-10-27 사용자 요청)
