@@ -1,0 +1,9 @@
+[Unit]
+Description=Disk and memory check
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mysite-resource-check
+DynamicUser=yes
+

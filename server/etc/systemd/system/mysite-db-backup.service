@@ -1,0 +1,10 @@
+[Unit]
+Description=Dump the mysite DB and upload it to S3
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/bin/mysite-db-backup
+PrivateTmp=yes
+NoNewPrivileges=yes

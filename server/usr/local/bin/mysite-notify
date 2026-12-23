@@ -1,0 +1,3 @@
+#!/bin/bash
+set -u
+curl -sS -o /dev/null -w "%{http_code}\n" -m 60 -H "Content-Type: application/json" -d "{\"content\":\"$1\"}" --fail "$DISCORD_WEBHOOK_URL"

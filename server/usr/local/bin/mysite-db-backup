@@ -1,0 +1,16 @@
+#!/bin/bash
+# 매일 DB 덤프 → S3 업로드. systemd(mysite-db-backup.service)가 postgres 계정으로 실행.
+set -euo pipefail                      # 중간에 하나라도 실패하면 즉시 중단 + 실패로 끝남
+
+BUCKET=mysite-backups-ddonni
+KEY="db/mysite-$(date +%Y%m%d-%H%M%S).dump"
+TMP=$(mktemp /tmp/mysite-backup.XXXXXX)
+trap 'rm -f "$TMP"' EXIT               # 성공하든 실패하든 임시 파일은 지움
+
+pg_dump -Fc -d mysite -f "$TMP"
+/opt/mysite-backend/.venv/bin/python -c '
+import sys, boto3
+boto3.client("s3", region_name="ap-northeast-2").upload_file(sys.argv[1], sys.argv[2], sys.argv[3])
+' "$TMP" "$BUCKET" "$KEY"
+
+echo "backup ok: s3://$BUCKET/$KEY ($(stat -c %s "$TMP") bytes)"

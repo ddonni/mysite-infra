@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily mysite DB backup
+
+[Timer]
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=5m
+# 서버가 꺼져 있어 놓친 백업은 켜지자마자 실행
+Persistent=true
+
+[Install]
+WantedBy=timers.target

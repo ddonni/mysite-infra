@@ -1,0 +1,9 @@
+[Unit]
+Description=Discord alert: %i failed
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/mysite/alert.env
+ExecStart=/usr/local/bin/mysite-notify "[%H] %i 실패. 확인: sudo journalctl -u %i -n 50"
+DynamicUser=yes
+

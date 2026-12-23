@@ -1,0 +1,23 @@
+#!/bin/bash
+# 10분마다 디스크·메모리를 보고, 기준을 넘으면 exit 1 → systemd OnFailure= → 디스코드 알림
+set -euo pipefail
+
+DISK_MAX=${DISK_MAX:-80}        # 루트(/) 사용률이 이 % 이상이면 실패
+MEM_MIN_MB=${MEM_MIN_MB:-150}   # MemAvailable이 이 MB 미만이면 실패
+
+disk=$(df --output=pcent / | tail -n 1 | tr -dc '0-9')
+mem=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+
+echo "disk ${disk}% (기준 ${DISK_MAX}%), mem available ${mem}MB (기준 ${MEM_MIN_MB}MB)"
+
+bad=0
+if [ "$disk" -ge "$DISK_MAX" ]; then
+  echo "경고: 디스크 ${disk}% >= ${DISK_MAX}%"
+  bad=1
+fi
+if [ "$mem" -lt "$MEM_MIN_MB" ]; then
+  echo "경고: 메모리 ${mem}MB < ${MEM_MIN_MB}MB"
+  bad=1
+fi
+exit "$bad"
+

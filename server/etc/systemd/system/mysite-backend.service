@@ -1,0 +1,25 @@
+[Unit]
+Description=mysite backend (FastAPI on uvicorn)
+# 네트워크와 DB가 먼저 뜬 뒤에 시작
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=mysite
+Group=mysite
+WorkingDirectory=/opt/mysite-backend
+EnvironmentFile=/etc/mysite/backend.env
+# 127.0.0.1에서만 받음 → 외부에서는 1-7의 Nginx를 통해서만 들어옴
+ExecStart=/opt/mysite-backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 죽으면 3초 뒤 다시 살림
+Restart=always
+RestartSec=3
+# 보안 강화: 권한 상승 금지, 시스템 디렉터리 읽기 전용, 홈 디렉터리 숨김, 전용 /tmp
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+# 부팅할 때 자동 시작
+WantedBy=multi-user.target

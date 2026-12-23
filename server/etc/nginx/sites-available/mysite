@@ -1,0 +1,60 @@
+server_tokens off;
+# WebSocket 요청이면 Connection: upgrade, 아니면 close
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    server_name mysite-ddonni.duckdns.org;                      # 1-8에서 도메인으로 바꿈
+
+    # 앱의 업로드 한도(10MB)보다 살짝 크게. 기본값 1MB면 큰 사진이 Nginx에서 413으로 막힘
+    client_max_body_size 11m;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+
+    # 이 서비스가 쓰지 않는 공격 탐색 경로는 앱으로 넘기지 않고 여기서 거절
+    location ~* \.php(/|$) { return 404; }
+
+    # 숨김 파일(.env, .git 등). .well-known은 인증서 갱신에 쓰여서 제외
+    location ~ /\.(?!well-known/) { return 404; }
+    location ~* (credentials?|service-account|gcp-sa|firebase-adminsdk)\.json$ { return 404; }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;         # WebSocket은 HTTP/1.1 업그레이드로만 열림
+
+        proxy_set_header Host $host;
+        # 덧붙이지 않고 덮어씀 → 방문자가 보낸 가짜 X-Forwarded-For를 버림
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket 업그레이드 헤더 전달 (이 두 줄이 없으면 WebSocket이 안 열림)
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    listen [::]:443 ssl ipv6only=on; # managed by Certbot
+    listen 443 ssl; # managed by Certbot
+    ssl_certificate /etc/letsencrypt/live/mysite-ddonni.duckdns.org/fullchain.pem; # managed by Certbot
+    ssl_certificate_key /etc/letsencrypt/live/mysite-ddonni.duckdns.org/privkey.pem; # managed by Certbot
+    include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
+
+}
+
+
+server {
+    if ($host = mysite-ddonni.duckdns.org) {
+        return 301 https://$host$request_uri;
+    } # managed by Certbot
+
+
+    listen 80;
+    listen [::]:80;
+    server_name mysite-ddonni.duckdns.org;
+    return 404; # managed by Certbot
+
+
+}

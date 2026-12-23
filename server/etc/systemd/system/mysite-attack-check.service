@@ -1,0 +1,9 @@
+[Unit]
+Description=Check access log for attacks that got 2xx or 500
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mysite-attack-check
+DynamicUser=yes
+SupplementaryGroups=adm
