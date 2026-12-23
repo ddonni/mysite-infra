@@ -10,9 +10,14 @@ AWS 운영 서버(EC2)에만 있던 스크립트, systemd 유닛, Nginx 설정�
 - Nginx 설정의 `# managed by Certbot` 줄은 certbot이 넣은 것이다. 새 서버에서는 이 줄들을 빼고 `server_name`을 바꾼 뒤 certbot을 다시 돌린다.
 - 이 사본을 고치면 서버도 같이 고친다(반대도 마찬가지).
 
-## 아직 여기 없는 서버 설정
+## 파일로 두지 않은 설정 (명령으로 재현)
 
-- `/etc/systemd/journald.conf.d/size.conf` (SystemMaxUse=200M)
-- `/etc/sysctl.d/99-swappiness.conf`, `/swapfile`
-- `/etc/apt/apt.conf.d/52unattended-upgrades-local` (04:00 자동 재부팅)
-- ufw 규칙, PostgreSQL 설정(기본값에서 바꾼 것이 있는지)
+- **swap**: `/swapfile` 1GB. `fallocate -l 1G /swapfile` → `chmod 600` → `mkswap` → `swapon`, `/etc/fstab`에 등록. swappiness는 `etc/sysctl.d/99-swappiness.conf`.
+- **ufw**: 기본 정책 incoming deny / outgoing allow, 허용은 `80`, `443`(IPv4·IPv6). 지금은 포트만 적어서 tcp·udp 둘 다 열려 있다 → 새 서버에서는 `80/tcp`, `443/tcp`로 좁힌다.
+- **PostgreSQL 18 (PGDG)**: 설치 후 바꾼 설정이 없다(2026-12-23 확인).
+  - `pg_settings`에서 기본값이 아닌 항목은 모두 패키지·initdb가 넣은 값이다(TimeZone Asia/Seoul, ssl on + snakeoil 인증서, shared_buffers 128MB 등).
+  - `pg_hba.conf`도 패키지 기본값 그대로: 로컬 소켓은 peer, 127.0.0.1·::1은 scram-sha-256.
+  - 앱은 `DATABASE_URL`의 `?sslmode=disable`로 SSL을 쓰지 않는다(트러블슈팅 #11).
+  - 할 일은 롤 `mysite`(속성 없음)와 DB `mysite`(소유자 `mysite`)를 만드는 것뿐이다.
+- **시간대**: `timedatectl set-timezone Asia/Seoul`.
+- **sshd**: AWS에서는 `ssh.socket`·`ssh.service`를 끄고 SSM만 썼다. NHN에서는 SSH를 쓰므로 이 부분은 따르지 않는다(`docs/migration-nhn.md` 3-1).
